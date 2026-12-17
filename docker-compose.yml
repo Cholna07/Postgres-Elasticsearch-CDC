@@ -1,0 +1,85 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: cdc-postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: inventory
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 1234
+    command:
+      - postgres
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./postgres/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    networks:
+      - cdc-net
+    mem_limit: 700m
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.19.10
+    container_name: cdc-elasticsearch
+    ports:
+      - "9200:9200"
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    volumes:
+      - elasticsearch_data:/usr/share/elasticsearch/data
+    networks:
+      - cdc-net
+    mem_limit: 1400m
+
+  connect:
+    build:
+      context: ./connect
+    container_name: cdc-connect
+    depends_on:
+      - postgres
+      - elasticsearch
+    ports:
+      - "8083:8083"
+    environment:
+      CONNECT_BOOTSTRAP_SERVERS: "istad-kafka-1:9090,istad-kafka-2:9090,istad-kafka-3:9090"
+
+      CONNECT_REST_PORT: 8083
+      CONNECT_REST_ADVERTISED_HOST_NAME: connect
+      CONNECT_GROUP_ID: cdc-connect-cluster
+
+      CONNECT_CONFIG_STORAGE_TOPIC: _cdc-connect-configs
+      CONNECT_OFFSET_STORAGE_TOPIC: _cdc-connect-offsets
+      CONNECT_STATUS_STORAGE_TOPIC: _cdc-connect-status
+
+      CONNECT_CONFIG_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_OFFSET_STORAGE_REPLICATION_FACTOR: 3
+      CONNECT_STATUS_STORAGE_REPLICATION_FACTOR: 3
+
+      CONNECT_KEY_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_VALUE_CONVERTER: org.apache.kafka.connect.json.JsonConverter
+      CONNECT_KEY_CONVERTER_SCHEMAS_ENABLE: "true"
+      CONNECT_VALUE_CONVERTER_SCHEMAS_ENABLE: "true"
+
+      CONNECT_PLUGIN_PATH: /usr/share/java,/usr/share/confluent-hub-components
+
+    networks:
+      - cdc-net
+      - ite-net
+    mem_limit: 1800m
+
+networks:
+  cdc-net:
+    driver: bridge
+  ite-net:
+    external: true
+
+volumes:
+  postgres_data:
+  elasticsearch_data:
